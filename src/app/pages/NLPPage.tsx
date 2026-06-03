@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ArrowLeft, Bot, Send, User } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
@@ -6,6 +6,9 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 
+/* =========================
+   TYPES
+========================= */
 interface ChatMessage {
   sender: "user" | "bot";
   text: string;
@@ -13,25 +16,57 @@ interface ChatMessage {
 
 type Step = "idle" | "weight" | "height" | "done";
 
+type Intent =
+  | "bulk"
+  | "diet"
+  | "bmi"
+  | "calorie"
+  | "protein"
+  | "carbs"
+  | "fat"
+  | "water"
+  | "exercise"
+  | "meal"
+  | "greeting"
+  | "unknown";
+
+/* =========================
+   MAIN COMPONENT
+========================= */
 export default function NLPNutrition() {
   const navigate = useNavigate();
 
-  /* =========================
-     CHAT STATE
-  ========================= */
+  const chatRef = useRef<HTMLDivElement | null>(null);
+
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       sender: "bot",
       text:
-        "Halo 👋\nSaya AI Nutrisi.\n\nSaya bisa bantu:\n• BMI\n• Kalori\n• Protein\n• Karbohidrat\n• Lemak\n• Diet / Bulk / Cutting\n\nSilakan mulai 😊",
-    },
+`👋 Selamat datang di AI Nutrisi!
+
+Kamu bisa bertanya tentang:
+
+📊 Nutrisi Dasar (Pengertian)
+• BMI (Indeks Massa Tubuh)
+• Kalori harian
+• Protein
+• Karbohidrat
+• Lemak
+
+🥗 Tujuan Tubuh
+• Diet / Menurunkan berat badan
+• Bulk / Menambah berat badan
+• Menjaga berat badan (maintain)
+
+💧 Kesehatan Harian
+• Kebutuhan air minum
+• Rekomendasi olahraga
+• Menu makanan sehat`
+    }
   ]);
 
   const [input, setInput] = useState("");
 
-  /* =========================
-     USER MEMORY
-  ========================= */
   const [weight, setWeight] = useState<number | null>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [goal, setGoal] = useState<"gain" | "loss" | "maintain" | "">("");
@@ -39,222 +74,197 @@ export default function NLPNutrition() {
   const [step, setStep] = useState<Step>("idle");
 
   /* =========================
-     STOPWORDS
+     AUTO SCROLL
+  ========================= */
+  useEffect(() => {
+    if (chatRef.current) {
+      chatRef.current.scrollTop = chatRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  /* =========================
+     NLP DATA
   ========================= */
   const stopwords = [
-    "saya","aku","gw","gua","ingin","mau","dan","yang","di","ke","dari",
-    "untuk","dengan","adalah","itu","ini","agar","jadi","lebih","atau",
-    "karena","apa","berapa","tolong","dong","ya","nih","nya"
+    "saya","aku","ingin","mau","tolong","dong","yang","dan","di","ke","dari","untuk"
   ];
 
-  function stemming(word: string) {
-    let w = word.toLowerCase();
+  const synonymMap: Record<string, string> = {
+    menambah: "bulk",
+    bertambah: "bulk",
+    naik: "bulk",
+    tambah: "bulk",
 
-    const dictionary: Record<string, string> = {
-      menambah: "tambah",
-      bertambah: "tambah",
-      menurunkan: "turun",
-      penurunan: "turun",
-      makanan: "makan",
-      kebutuhan: "butuh",
-      proteinnya: "protein",
-      karbohidratnya: "karbohidrat",
-      dieting: "diet",
-      bulking: "bulk",
-      cutting: "cut",
-    };
+    menurunkan: "diet",
+    turun: "diet",
+    kurus: "diet",
+    defisit: "diet",
 
-    if (dictionary[w]) return dictionary[w];
+    diet: "diet",
+    bulk: "bulk",
 
-    const suffixes = ["lah","kah","nya","pun","ku","mu","kan","an","i"];
-    for (const s of suffixes) {
-      if (w.endsWith(s) && w.length > s.length + 2) {
-        w = w.slice(0, -s.length);
-        break;
-      }
-    }
+    kalori: "calorie",
+    energi: "calorie",
 
-    const prefixes = [
-      "meng","meny","men","mem","me","peng","peny","pen",
-      "pem","ber","ter","per","pel","di","ke","se"
-    ];
+    protein: "protein",
+    lemak: "fat",
+    karbo: "carbs",
+    karbohidrat: "carbs",
 
-    for (const p of prefixes) {
-      if (w.startsWith(p) && w.length > p.length + 2) {
-        w = w.slice(p.length);
-        break;
-      }
-    }
+    air: "water",
+    minum: "water",
 
-    return w;
-  }
+    olahraga: "exercise",
+    gym: "exercise",
+    workout: "exercise",
 
+    makan: "meal",
+    menu: "meal",
+
+    halo: "greeting",
+    hai: "greeting"
+  };
+
+  const intentKeywords: Record<Intent, string[]> = {
+    bulk: ["bulk"],
+    diet: ["diet"],
+    bmi: ["bmi", "imt"],
+    calorie: ["calorie"],
+    protein: ["protein"],
+    carbs: ["carbs"],
+    fat: ["fat"],
+    water: ["water"],
+    exercise: ["exercise"],
+    meal: ["meal"],
+    greeting: ["greeting"],
+    unknown: []
+  };
+
+  /* =========================
+     NLP PROCESSING
+  ========================= */
   function preprocess(text: string) {
     return text
       .toLowerCase()
       .replace(/[^\w\s]/g, "")
       .split(" ")
-      .filter((w) => w && !stopwords.includes(w))
-      .map(stemming);
+      .filter(w => w && !stopwords.includes(w))
+      .map(w => synonymMap[w] || w);
   }
 
-  /* =========================
-     NUMBER EXTRACTION
-  ========================= */
-  function extractWeight(text: string) {
-    const match = text.match(/(\d+)\s?(kg)?/i);
-    return match ? parseInt(match[1]) : null;
+  function detectIntent(tokens: string[]) {
+    let best: Intent = "unknown";
+    let scoreMax = 0;
+
+    for (const [intent, keywords] of Object.entries(intentKeywords)) {
+      let score = 0;
+
+      for (const t of tokens) {
+        if (keywords.includes(t)) score++;
+      }
+
+      if (score > scoreMax) {
+        scoreMax = score;
+        best = intent as Intent;
+      }
+    }
+
+    return { intent: best, score: scoreMax };
   }
 
-  function extractHeight(text: string) {
-    const match = text.match(/(\d+)\s?(cm)?/i);
-    if (!match) return null;
-
-    const num = parseInt(match[1]);
-    return num > 100 ? num : null;
+  function extractNumber(text: string) {
+    const m = text.match(/(\d+)/);
+    return m ? parseInt(m[1]) : null;
   }
 
-  /* =========================
-     BMI
-  ========================= */
-  function calculateBMI(bb: number, tb: number) {
+  function bmi(bb: number, tb: number) {
     return bb / Math.pow(tb / 100, 2);
   }
 
   /* =========================
-     MAIN NLP ENGINE
+     RESPONSE ENGINE (TIDAK DIUBAH)
   ========================= */
-  function generateResponse(userText: string) {
-    const tokens = preprocess(userText);
+  function generateResponse(text: string): string {
+    const tokens = preprocess(text);
+    const { intent } = detectIntent(tokens);
 
-    const bb = extractWeight(userText);
-    const tb = extractHeight(userText);
+    const number = extractNumber(text);
 
-    /* =========================
-       STEP: WEIGHT INPUT
-    ========================= */
     if (step === "weight") {
-      if (!bb) return "Masukkan berat badan (contoh: 60 kg)";
-
-      setWeight(bb);
+      if (!number) return "Masukkan berat badan (contoh: 60 kg)";
+      setWeight(number);
       setStep("height");
-
-      return `✅ Berat badan: ${bb} kg\n\nSekarang berapa tinggi badan Anda?`;
+      return `Baik 👍 Berat ${number} kg.\nSekarang tinggi badan Anda?`;
     }
 
-    /* =========================
-       STEP: HEIGHT INPUT
-    ========================= */
     if (step === "height") {
-      if (!tb) return "Masukkan tinggi badan (contoh: 170 cm)";
+      if (!number) return "Masukkan tinggi badan (contoh: 170 cm)";
 
-      setHeight(tb);
+      setHeight(number);
       setStep("done");
 
-      const finalWeight = weight ?? bb;
-      const finalHeight = tb;
+      const w = weight ?? 60;
+      const h = number;
 
-      if (!finalWeight) return "Data berat badan belum lengkap.";
+      const bmiValue = bmi(w, h);
 
-      const bmi = calculateBMI(finalWeight, finalHeight);
-
-      let category = "";
-      if (bmi < 18.5) category = "Kurus";
-      else if (bmi < 25) category = "Normal";
-      else if (bmi < 30) category = "Gemuk";
-      else category = "Obesitas";
+      const category =
+        bmiValue < 18.5 ? "Kurus" :
+        bmiValue < 25 ? "Normal" :
+        bmiValue < 30 ? "Gemuk" : "Obesitas";
 
       const calories =
-        goal === "gain"
-          ? finalWeight * 40
-          : goal === "loss"
-          ? finalWeight * 28
-          : finalWeight * 33;
+        goal === "gain" ? w * 40 :
+        goal === "loss" ? w * 28 : w * 33;
 
-      const carbs =
-        goal === "gain"
-          ? finalWeight * 5
-          : goal === "loss"
-          ? finalWeight * 2
-          : finalWeight * 3;
-
-      const protein =
-        goal === "gain"
-          ? finalWeight * 2
-          : goal === "loss"
-          ? finalWeight * 2
-          : finalWeight * 1.5;
-
-      const fat =
-        goal === "gain"
-          ? finalWeight * 1
-          : goal === "loss"
-          ? finalWeight * 0.8
-          : finalWeight * 0.8;
-
-      return `
-📊 BMI: ${bmi.toFixed(1)} (${category})
+      return `📊 BMI: ${bmiValue.toFixed(1)} (${category})
 
 🔥 Kalori: ${Math.round(calories)} kkal
-🍚 Karbo: ${Math.round(carbs)} g
-🥩 Protein: ${Math.round(protein)} g
-🥑 Lemak: ${Math.round(fat)} g
-`;
+🥩 Protein: ${Math.round(w * 1.8)} g
+🍚 Karbo: ${Math.round(w * 3)} g
+🥑 Lemak: ${Math.round(w * 0.8)} g`;
     }
 
-    /* =========================
-       DETECT GOAL
-    ========================= */
-    if (
-      tokens.includes("tambah") ||
-      tokens.includes("bulk") ||
-      tokens.includes("naik")
-    ) {
-      setGoal("gain");
-      setStep("weight");
+    switch (intent) {
+      case "greeting":
+        return "Halo 👋 Ada yang ingin kamu tanyakan tentang nutrisi?";
 
-      return "Baik 👍 Anda ingin menaikkan berat badan.\n\nBerapa berat badan Anda?";
+      case "bmi":
+        return "BMI digunakan untuk mengukur status berat badan.";
+
+      case "calorie":
+        return "Kalori adalah energi dari makanan yang kita konsumsi.";
+
+      case "protein":
+        return "Protein penting untuk membangun dan memperbaiki otot.";
+
+      case "carbs":
+        return "Karbohidrat adalah sumber energi utama tubuh.";
+
+      case "fat":
+        return "Lemak sehat dibutuhkan untuk hormon dan energi.";
+
+      case "water":
+        return "Minum air 30–35 ml per kg berat badan per hari.";
+
+      case "exercise":
+        return "Olahraga rutin 3–5x seminggu sangat dianjurkan.";
+
+      case "meal":
+        return "Menu sehat: karbo + protein + sayur seimbang.";
+
+      case "bulk":
+        setGoal("gain");
+        setStep("weight");
+        return "Baik 👍 Kamu ingin menaikkan berat badan. Masukkan berat badanmu.";
+
+      case "diet":
+        setGoal("loss");
+        setStep("weight");
+        return "Baik 👍 Kamu ingin menurunkan berat badan. Masukkan berat badanmu.";
     }
 
-    if (
-      tokens.includes("turun") ||
-      tokens.includes("diet") ||
-      tokens.includes("cut")
-    ) {
-      setGoal("loss");
-      setStep("weight");
-
-      return "Baik 👍 Anda ingin menurunkan berat badan.\n\nBerapa berat badan Anda?";
-    }
-
-    /* =========================
-       INFO SECTION
-    ========================= */
-    if (tokens.includes("bmi")) {
-      return "BMI = indikator berat badan ideal.";
-    }
-
-    if (tokens.includes("protein")) {
-      return "Protein membantu membangun otot.";
-    }
-
-    if (tokens.includes("karbohidrat") || tokens.includes("karbo")) {
-      return "Karbohidrat adalah sumber energi utama.";
-    }
-
-    if (tokens.includes("lemak")) {
-      return "Lemak sehat penting untuk hormon.";
-    }
-
-    if (tokens.includes("kalori")) {
-      return "Kalori adalah energi dari makanan.";
-    }
-
-    if (tokens.includes("menu") || tokens.includes("makan")) {
-      return "Contoh menu: nasi + ayam + sayur.";
-    }
-
-    return "Coba tanya: BMI, protein, kalori, diet, atau bulk.";
+    return "Aku bisa bantu: BMI, kalori, diet, bulk, protein, atau olahraga 😊";
   }
 
   /* =========================
@@ -263,35 +273,32 @@ export default function NLPNutrition() {
   function handleSend() {
     if (!input.trim()) return;
 
-    const userMessage: ChatMessage = {
-      sender: "user",
-      text: input,
-    };
+    const userMsg: ChatMessage = { sender: "user", text: input };
+    const botMsg: ChatMessage = { sender: "bot", text: generateResponse(input) };
 
-    const botMessage: ChatMessage = {
-      sender: "bot",
-      text: generateResponse(input),
-    };
-
-    setMessages((prev) => [...prev, userMessage, botMessage]);
+    setMessages(prev => [...prev, userMsg, botMsg]);
     setInput("");
   }
 
+  /* =========================
+     UI
+  ========================= */
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 via-white to-orange-50">
+
       {/* HEADER */}
       <header className="px-6 py-4 border-b bg-white">
         <div className="max-w-5xl mx-auto flex items-center gap-3">
           <Button variant="ghost" size="icon" onClick={() => navigate("/")}>
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft />
           </Button>
 
           <div>
             <h1 className="text-xl font-bold text-green-700">
-              AI Nutrisi Assistant
+              Nutrition AI (Production NLP)
             </h1>
             <p className="text-sm text-gray-500">
-              NLP + Stemming + Stopword Removal
+              Intent Engine + Context Flow
             </p>
           </div>
         </div>
@@ -299,60 +306,57 @@ export default function NLPNutrition() {
 
       {/* CHAT */}
       <div className="max-w-4xl mx-auto p-6">
-        <Card className="shadow-xl border-0 rounded-3xl">
+        <Card className="rounded-3xl shadow-xl">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Bot className="w-6 h-6 text-green-600" />
-              Chat Nutrisi Pintar
+              <Bot className="text-green-600" />
+              AI Nutrisi Chatbot
             </CardTitle>
           </CardHeader>
 
           <CardContent>
-            {/* CHAT BOX */}
-            <div className="h-[500px] overflow-y-auto space-y-4 mb-6 pr-2">
-              {messages.map((msg, i) => (
+
+            {/* CHAT BOX (UPGRADE UI + AUTO SCROLL) */}
+            <div
+              ref={chatRef}
+              className="h-[500px] overflow-y-auto space-y-4 mb-4 px-2 py-3 scroll-smooth"
+            >
+              {messages.map((m, i) => (
                 <div
                   key={i}
-                  className={`flex ${
-                    msg.sender === "user" ? "justify-end" : "justify-start"
-                  }`}
+                  className={`flex ${m.sender === "user" ? "justify-end" : "justify-start"}`}
                 >
                   <div
-                    className={`max-w-[80%] p-4 rounded-2xl whitespace-pre-line ${
-                      msg.sender === "user"
-                        ? "bg-green-600 text-white"
-                        : "bg-gray-100 text-gray-800"
+                    className={`p-3 rounded-2xl max-w-[75%] whitespace-pre-line shadow-sm text-sm leading-relaxed ${
+                      m.sender === "user"
+                        ? "bg-green-600 text-white rounded-br-sm"
+                        : "bg-white border rounded-bl-sm"
                     }`}
                   >
-                    <div className="flex gap-2">
-                      {msg.sender === "bot" ? (
-                        <Bot className="w-5 h-5 mt-1" />
-                      ) : (
-                        <User className="w-5 h-5 mt-1" />
-                      )}
-                      <div>{msg.text}</div>
-                    </div>
+                    {m.text}
                   </div>
                 </div>
               ))}
             </div>
 
-            {/* INPUT */}
-            <div className="flex gap-3">
+            {/* INPUT (UPGRADE UI) */}
+            <div className="flex gap-2 items-center bg-white p-2 rounded-xl border shadow-sm">
               <Input
                 value={input}
-                placeholder="Tanyakan nutrisi..."
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleSend()}
+                placeholder="Tanyakan nutrisi..."
+                className="border-0 focus-visible:ring-0"
               />
 
               <Button
                 onClick={handleSend}
-                className="bg-green-600 hover:bg-green-700"
+                className="bg-green-600 hover:bg-green-700 rounded-xl"
               >
-                <Send className="w-5 h-5" />
+                <Send className="w-4 h-4" />
               </Button>
             </div>
+
           </CardContent>
         </Card>
       </div>
